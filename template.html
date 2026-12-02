@@ -45,6 +45,10 @@
   .chip { border:1px solid var(--line); background:var(--card); border-radius:16px; padding:5px 11px; font-size:13px; cursor:pointer; color:var(--ink); }
   .chip b { color:var(--acc); font-weight:600; margin-left:2px; }
   .chip.on { background:var(--acc); border-color:var(--acc); color:#fff; } .chip.on b { color:#fff; }
+  .chip.soon { border-color:#fca5a5; } .chip.soon b { color:var(--new); }
+  .chip.soon.on { background:var(--new); border-color:var(--new); } .chip.soon.on b { color:#fff; }
+  .tag.due { background:#fee2e2; color:#b91c1c; font-weight:600; }
+  .chip.fresh { border-color:#93c5fd; }
   .chip.zero { color:var(--sub); } .chip.zero b { color:var(--sub); font-weight:400; }
   .status { font-size:12px; color:var(--sub); margin-top:30px; }
   .status .bad { color:var(--new); }
@@ -113,9 +117,21 @@ function renderTabs() {
   });
 }
 
+// 마감까지 남은 날 (날짜가 아닌 '상시모집' 등은 null)
+const SOON = 3, SOON_KEY = "__soon", NEW_KEY = "__new";
+const TODAY = (() => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); })();
+function dleft(c) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(c.deadline || "");
+  if (!m) return null;
+  const n = Math.round((Date.UTC(+m[1], m[2] - 1, +m[3]) - TODAY) / 864e5);
+  return n < 0 ? null : n;
+}
+const byDeadline = (a, b) => (dleft(a) ?? 9999) - (dleft(b) ?? 9999);
+
 function card(c) {
   const v = visited.has(key(c));
-  const rankTag = "";
+  const d = dleft(c);
+  const rankTag = d === null ? "" : `<span class="tag ${d <= SOON ? "due" : ""}">${d === 0 ? "오늘 마감" : "D-" + d}</span>`;
   const money = c.reward ? `<span class="tag money">${c.reward.toLocaleString()}원</span>` : "";
   return `<a class="card ${v?"visited":""}" href="${esc(c.url)}" target="_blank" rel="noopener" data-k="${esc(key(c))}">
     <div class="thumb" style="${c.image?`background-image:url('${esc(c.image)}')`:""}">${c.new?'<span class="badge">NEW</span>':""}</div>
@@ -140,16 +156,24 @@ function render() {
     && (!q || (c.title + " " + c.region + " " + c.category + " " + (c.why||"")).includes(q)));
   const cmp = {
     new: (a,b) => (b.first_seen||"").localeCompare(a.first_seen||"") || (b.new - a.new),
-    deadline: (a,b) => (a.deadline||"9999").localeCompare(b.deadline||"9999"),
+    deadline: byDeadline,
     reward: (a,b) => (b.reward||0) - (a.reward||0),
   }[sort];
   const parts = g.sections.map(([label, f]) => [label, list.filter(f).sort(cmp)]);
-  // 키워드 탭: 지역 버튼(건수 포함) + 고른 지역만, 빈 지역은 묶음을 생략
-  const chips = g.visit ? `<div class="chips">` +
-    [["", "전체", list.length], ...parts.map(([l, p]) => [l, l, p.length])].map(([v, l, n]) =>
-      `<button class="chip ${v===region?"on":""} ${n?"":"zero"}" data-r="${esc(v)}">${esc(l)} <b>${n}</b></button>`).join("") +
-    `</div>` : "";
-  const shown = parts.filter(([l, p]) => g.visit ? (region ? l === region : p.length) : true);
+  // 마감임박: 오늘부터 SOON일 이내 마감, 마감 빠른 순
+  const soon = list.filter(c => dleft(c) !== null && dleft(c) <= SOON).sort(byDeadline);
+  // 신규: 오늘 처음 수집된 캠페인 (매일 10시 30분 수집 → 10시 오픈분 포함)
+  const fresh = list.filter(c => c.new).sort(cmp);
+  // 모든 탭: 전체 · 신규 · 마감임박 · (지역/묶음) 버튼. 키워드 탭은 빈 지역 묶음을 생략
+  const chips = `<div class="chips">` +
+    [["", "전체", list.length], [NEW_KEY, "🆕 신규", fresh.length],
+     [SOON_KEY, `⏰ 마감임박(${SOON}일 이내)`, soon.length],
+     ...parts.map(([l, p]) => [l, l, p.length])].map(([v, l, n]) =>
+      `<button class="chip ${v===region?"on":""} ${n?"":"zero"} ${v===SOON_KEY?"soon":""} ${v===NEW_KEY?"fresh":""}" data-r="${esc(v)}">${esc(l)} <b>${n}</b></button>`).join("") +
+    `</div>`;
+  const shown = region === SOON_KEY ? [[`⏰ 마감임박 (${SOON}일 이내, 마감 빠른 순)`, soon]]
+    : region === NEW_KEY ? [["🆕 오늘 새로 올라온 캠페인", fresh]]
+    : parts.filter(([l, p]) => region ? l === region : (g.visit ? p.length : true));
   $("main").innerHTML = chips + (shown.length ? shown.map(([label, part]) =>
     `<h2>${esc(label)} <small>${part.length}건</small></h2>` +
       (part.length ? `<div class="grid">${part.map(card).join("")}</div>` : `<div class="empty">해당 캠페인이 없습니다.</div>`)

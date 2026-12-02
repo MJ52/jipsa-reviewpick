@@ -48,9 +48,8 @@ SIDO_ALIAS = {
     "서울특별시": "서울", "서울시": "서울", "경기도": "경기", "인천광역시": "인천", "인천시": "인천",
     "강원도": "강원", "강원특별자치도": "강원",
 }
-# 시·군·구가 아니라 지역란에 상위 시로 표시되는 동네 (대부도 → 경기 안산, 동탄 → 경기 화성)
-SUBAREAS = {"대부도", "동탄"}
 VAGUE_WORDS = {"전국", "전지역", "전체", "지역무관", "온라인", "재택"}
+NATIONWIDE = "전국"
 
 
 # ───────────────────────── 수집 ─────────────────────────
@@ -105,6 +104,24 @@ def dedupe(raw):
     return list(uniq.values())
 
 
+# ───────────────────────── 키워드 판정 ─────────────────────────
+
+def keyword_of(c, v):
+    """캠페인의 키워드(맛집·카페/베이커리·뷰티…). 제목 단어를 먼저, 없으면 사이트 분류로."""
+    kws = v["키워드"]
+    order = v.get("판정_순서") or list(kws)
+    title = c.get("title") or ""
+    for k in order:
+        if any(w in title for w in kws[k].get("제목", [])):
+            return k
+    cats = {x.strip() for x in re.split(r"[,/]", c.get("category") or "") if x.strip()}
+    cats.add((c.get("category") or "").strip())
+    for k in order:
+        if cats & set(kws[k].get("분류", [])):
+            return k
+    return None
+
+
 # ───────────────────────── 지역 판정 ─────────────────────────
 
 def strip_suffix(name):
@@ -135,82 +152,91 @@ def is_vague(region):
     return all(sido_of(t) or t in VAGUE_WORDS for t in toks)
 
 
-def parse_places(cfg_places):
-    """{"서울 관악구": {"별칭": [...], "지도": [...]}} → 리스트."""
+def parse_places(info):
+    """{"경기 수원 장안구": {"별칭": [...], "지도": [...]}} → 리스트.
+    '수원 장안구'·'화성 동탄'처럼 두 단어면 앞은 상위 시(parent), 뒤가 실제 동네."""
     out = []
-    for key, v in cfg_places.items():
-        sido, name = key.split(maxsplit=1)
-        out.append({"sido": sido, "name": name, "short": strip_suffix(name),
-                    "alias": v.get("별칭", []), "box": v.get("지도")})
+    for key, v in info.items():
+        sido, *names = key.split()
+        name = names[-1]
+        box = v.get("지도")
+        out.append({"key": key, "sido": sido, "name": name, "short": strip_suffix(name),
+                    "parent": strip_suffix(names[0]) if len(names) > 1 else None,
+                    "alias": v.get("별칭", []), "title_name": not v.get("이름제외"),
+                    "box": box,
+                    "center": ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2) if box else None})
     return out
 
 
 def match_field(c, p, region_sido):
     """① 지역란에 지역 p가 적혀 있는지."""
     region = c.get("region") or ""
-    if region and in_text(p["short"], region) and region_sido in ("", p["sido"]):
-        return "지역란"
-    return None
+    return bool(region) and in_text(p["short"], region) and region_sido in ("", p["sido"])
 
 
-def match_place(c, p, region_sido, vague, stage):
-    """②~④ 제목·지도·상세주소(stage)로 지역 p에 해당하는지. 근거 문자열 또는 None."""
-    title = c.get("title") or ""
+def allowed(c, p, region_sido, vague):
+    """제목·지도·상세주소로 넓게 찾아도 되는 경우:
+    지역란이 넓거나('서울', '전국', 빈칸), 상위 시만 적혀 있을 때('경기 수원' → 수원 장안구)."""
+    if region_sido not in ("", p["sido"]):
+        return False
+    if vague:
+        return True
+    return bool(p["parent"]) and in_text(p["parent"], c.get("region") or "")
 
-    # 지역란에 구체적인 시·군·구가 적혀 있으면(예: '서울 성동') 제목·지도로 덮어쓰지 않는다
-    #  ('강남진양평해장국', '강화옥' 같은 가게 이름 오탐 방지).
-    #  단, 대부도·동탄처럼 지역란에 상위 시(안산·화성)로 나오는 동네는 제목도 본다.
-    if not vague:
-        if stage == "제목" and p["name"] in SUBAREAS and region_sido == p["sido"]:
-            for w in [p["name"]] + p["alias"]:
-                if w and w in title:
-                    return f"제목({w})"
-        return None
 
-    if stage == "제목":  # ② 제목 (지역 이름 + 동네 별칭)
-        words = [p["name"]] + p["alias"]
-        if p["short"] != p["name"] and len(p["short"]) >= 2:
+def title_words(p):
+    words = list(p["alias"])
+    if p["title_name"]:
+        words.append(p["name"])
+        if not p["parent"] and p["short"] != p["name"] and len(p["short"]) >= 2:
             words.append(p["short"])
-        for w in words:
-            if w and w in title:
-                return f"제목({w})"
-
-    elif stage == "지도":  # ③ 지도 좌표
-        box = p.get("box")
-        if box and c.get("lat") is not None:
-            if box[0] <= c["lat"] <= box[2] and box[1] <= c["lng"] <= box[3]:
-                return "지도"
-
-    elif stage == "상세주소":  # ④ 상세페이지 주소
-        for addr in c.get("addr", []):
-            if (p["sido"] in addr or SIDO_ALIAS.get(addr.split()[0], "") == p["sido"]) and \
-                    (in_text(p["short"], addr) or any(a in addr for a in p["alias"])):
-                return "상세주소"
-    return None
+    return words
 
 
-def region_rank(c, places1, places2):
-    """(순위, 근거) — 1, 2 = 우선순위 지역, 3 = 전국/광역, None = 대상 아님."""
+def addr_match(c, p):
+    for addr in c.get("addr", []):
+        if (p["sido"] in addr or SIDO_ALIAS.get(addr.split()[0], "") == p["sido"]) and \
+                (in_text(p["short"], addr) or any(a in addr for a in p["alias"])):
+            return True
+    return False
+
+
+def locate(c, places):
+    """(지역 key, 근거) 또는 (None, '').
+    ① 지역란 → ② 제목·동네 별칭 → ③ 지도 좌표(가장 가까운 곳) → ④ 상세페이지 주소 순서."""
     region = c.get("region") or ""
     rs = sido_of(region)
     vague = is_vague(region)
-    # 지역란에 적힌 지역이 1·2순위에 있으면 그것으로 확정
-    #  ('서울 서초' 캠페인 제목에 '강남'이 있어도 2순위 서초로 둔다)
-    for rank, places in ((1, places1), (2, places2)):
-        for p in places:
-            if match_field(c, p, rs):
-                return rank, f"{p['sido']} {p['name']} · 지역란"
-    # 아니면 제목·동네 별칭·지도 좌표·상세주소로 넓게 찾는다
-    #  (제목에 적힌 지역을 지도 좌표보다 먼저 믿는다)
-    for stage in ("제목", "지도", "상세주소"):
-        for rank, places in ((1, places1), (2, places2)):
-            for p in places:
-                why = match_place(c, p, rs, vague, stage)
-                if why:
-                    return rank, f"{p['sido']} {p['name']} · {why}"
-    if any(w in region for w in ("전국", "전지역")):
-        return 3, "전국"
+    for p in places:
+        if match_field(c, p, rs):
+            return p["key"], "지역란"
+    ok = [p for p in places if allowed(c, p, rs, vague)]
+    title = c.get("title") or ""
+    for p in ok:
+        for w in title_words(p):
+            if w and w in title:
+                return p["key"], f"제목({w})"
+    if c.get("lat") is not None:
+        lat, lng = c["lat"], c["lng"]
+        inside = [p for p in ok if p["box"] and p["box"][0] <= lat <= p["box"][2]
+                  and p["box"][1] <= lng <= p["box"][3]]
+        if inside:
+            p = min(inside, key=lambda p: (p["center"][0] - lat) ** 2 + (p["center"][1] - lng) ** 2)
+            return p["key"], "지도"
+    for p in ok:
+        if addr_match(c, p):
+            return p["key"], "상세주소"
     return None, ""
+
+
+def needs_detail(c, places):
+    """지역을 못 정했지만 상세페이지 주소로 정할 수 있을지도 모르는 캠페인."""
+    if c["site"] not in DETAIL_SITES or c.get("place") not in (None, NATIONWIDE):
+        return False
+    region = c.get("region") or ""
+    rs = sido_of(region)
+    vague = is_vague(region)
+    return any(allowed(c, p, rs, vague) for p in places)
 
 
 # ───────────────────────── 상세페이지 주소 확인 ─────────────────────────
@@ -227,16 +253,13 @@ def addresses(html):
     return sorted({m.group(0) for m in ADDR_RE.finditer(text)})
 
 
-def check_details(items, places1, places2, limit):
+def check_details(items, places, limit):
     """지역을 정하지 못한 방문형 캠페인의 상세페이지에서 주소를 찾아본다.
     한 번 본 페이지는 data/detail_cache.json 에 저장해 다시 요청하지 않는다."""
     from scrapers.common import get
 
     cache = json.loads(DETAIL_CACHE.read_text(encoding="utf-8")) if DETAIL_CACHE.exists() else {}
-    target_sido = {p["sido"] for p in places1 + places2}
-    todo = [c for c in items if c.get("type") == "방문" and c["site"] in DETAIL_SITES
-            and c.get("rank") in (None, 3) and is_vague(c.get("region") or "")
-            and sido_of(c.get("region") or "") in target_sido | {""}]
+    todo = [c for c in items if needs_detail(c, places)]
     footer = {}  # 사이트 하단(회사 주소 등)에 늘 나오는 주소는 무시
     fetched = 0
     for c in todo:
@@ -253,9 +276,9 @@ def check_details(items, places1, places2, limit):
                 cache[key] = []
             fetched += 1
         c["addr"] = cache[key]
-        rank, why = region_rank(c, places1, places2)
-        if rank and rank != c.get("rank"):
-            c["rank"], c["why"] = rank, why
+        place, why = locate(c, places)
+        if place:
+            c["place"], c["why"] = place, why
     DETAIL_CACHE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
     print(f"   상세페이지 확인: 대상 {len(todo)}건, 새로 확인 {fetched}건")
 
@@ -266,27 +289,40 @@ def channels(c):
     return {x.strip() for x in (c.get("channel") or "").split(",") if x.strip()}
 
 
-def channel_ok(c, allowed):
+def channel_ok(c, allowed_ch):
     ch = channels(c)
-    return not ch or bool(ch & set(allowed))  # 채널 정보가 없으면 일단 보여줌
+    return not ch or bool(ch & set(allowed_ch))  # 채널 정보가 없으면 일단 보여줌
 
 
 def classify(items, cfg):
     v, d, p = cfg["방문형"], cfg["배송형"], cfg["기자단"]
-    places1, places2 = parse_places(v["1순위_지역"]), parse_places(v["2순위_지역"])
+    kws = v["키워드"]
+    # 키워드 지역 목록에 쓰인 지역만 판정 대상으로
+    used = {r for k in kws.values() for r in k["지역"]}
+    places = [pl for pl in parse_places(v["지역_정보"]) if pl["key"] in used]
+    missing = used - {pl["key"] for pl in places}
+    if missing:
+        print(f"   [경고] 지역_정보에 없는 지역: {', '.join(sorted(missing))}")
 
     visits = []
     for c in items:
-        if c.get("type") == "방문" and channel_ok(c, v["채널"]):
-            c["rank"], c["why"] = region_rank(c, places1, places2)
-            visits.append(c)
-    check_details(visits, places1, places2, v.get("상세페이지_확인_최대", 150))
+        if c.get("type") != "방문" or not channel_ok(c, v["채널"]) or "[배송]" in (c.get("title") or ""):
+            continue
+        kw = keyword_of(c, v)
+        if not kw:
+            continue
+        c["kw"] = kw
+        c["place"], c["why"] = locate(c, places)
+        if not c["place"] and any(w in (c.get("region") or "") for w in ("전국", "전지역")):
+            c["place"], c["why"] = NATIONWIDE, "전국"
+        visits.append(c)
+    check_details(visits, places, v.get("상세페이지_확인_최대", 150))
 
     out = []
     for c in visits:
-        r = c.get("rank")
-        if r in (1, 2) or (r == 3 and v.get("전국_포함", True)):
-            out.append({**c, "group": "방문"})
+        pl = c.get("place")
+        if pl in kws[c["kw"]]["지역"] or (pl == NATIONWIDE and v.get("전국_포함", True)):
+            out.append({**c, "group": c["kw"]})
     for c in items:
         t = c.get("type")
         text = f"{c.get('title','')} {c.get('category','')}"
@@ -329,10 +365,14 @@ def mark_new(items):
     return first_run
 
 
-def build_html(items, status, first_run):
+def build_html(items, status, first_run, cfg):
     tpl = (BASE / "template.html").read_text(encoding="utf-8")
+    v = cfg["방문형"]
+    keywords = [{"name": k, "regions": kv["지역"] + ([NATIONWIDE] if v.get("전국_포함", True) else [])}
+                for k, kv in v["키워드"].items()]
     payload = {
         "app": APP_NAME,
+        "keywords": keywords,
         "items": items,
         "status": status,
         "first_run": first_run,
@@ -356,7 +396,7 @@ def main():
                                        encoding="utf-8")
     items = classify(dedupe(raw), cfg)
     first_run = mark_new(items)
-    out = build_html(items, status, first_run)
+    out = build_html(items, status, first_run, cfg)
     print(f"\n완료: 전체 {len(raw)}건 중 조건에 맞는 {len(items)}건 → {out}")
     if "--no-open" not in sys.argv:
         webbrowser.open(out.as_uri())

@@ -3,7 +3,7 @@ name: 집사리뷰픽 매일 수집
 
 on:
   schedule:
-    - cron: "0 22 * * *"   # 매일 한국시간 오전 7시 (UTC 22시)
+    - cron: "30 1 * * *"   # 매일 한국시간 오전 10시 30분 (UTC 1시 30분)
   workflow_dispatch:         # GitHub 화면에서 'Run workflow' 버튼으로 바로 실행
 
 permissions:

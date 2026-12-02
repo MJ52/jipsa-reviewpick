@@ -41,6 +41,11 @@
   .tag.money { background:#fce7f3; color:#9d174d; }
   .foot { font-size:12px; color:var(--sub); }
   .empty { color:var(--sub); padding:20px 0; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 6px; }
+  .chip { border:1px solid var(--line); background:var(--card); border-radius:16px; padding:5px 11px; font-size:13px; cursor:pointer; color:var(--ink); }
+  .chip b { color:var(--acc); font-weight:600; margin-left:2px; }
+  .chip.on { background:var(--acc); border-color:var(--acc); color:#fff; } .chip.on b { color:#fff; }
+  .chip.zero { color:var(--sub); } .chip.zero b { color:var(--sub); font-weight:400; }
   .status { font-size:12px; color:var(--sub); margin-top:30px; }
   .status .bad { color:var(--new); }
   /* 휴대폰 화면 */
@@ -73,16 +78,20 @@
 <main id="main"></main>
 <script>
 const DATA = /*__DATA__*/null;
+// 방문형은 키워드별 탭, 그 안에 지역별 묶음. 택배·기자단은 그대로.
 const GROUPS = [
-  {key:"방문", label:"방문·지역", sections:[[1,"1순위 지역"],[2,"2순위 지역"],[3,"전국·지역무관"]]},
-  {key:"배송", label:"택배·제품", sections:[[1,"유아·아동·밀키트"],[2,"기타 제품"]]},
-  {key:"기자단", label:"기자단", sections:[[1,"1만원 이상"],[3,"금액 확인 필요"]]},
+  ...(DATA.keywords || []).map(k => ({key:k.name, label:k.name, visit:true,
+      sections:k.regions.map(r => [r, c => c.place === r])})),
+  {key:"배송", label:"택배·제품", sections:[["유아·아동·밀키트", c => c.rank === 1], ["기타 제품", c => c.rank === 2]]},
+  {key:"기자단", label:"기자단", sections:[["1만원 이상", c => c.rank === 1], ["금액 확인 필요", c => c.rank === 3]]},
 ];
+let region = "";  // 키워드 탭 안에서 고른 지역 ("" = 전체)
 // 저장소를 못 쓰는 환경(일부 미리보기 등)에서도 화면은 뜨도록
 const store = (() => { try { localStorage.setItem("_t", "1"); return localStorage; }
   catch (e) { const m = {}; return { getItem: k => m[k] ?? null, setItem: (k, v) => { m[k] = v; } }; } })();
 const visited = new Set(JSON.parse(store.getItem("visited") || "[]"));
-let cur = store.getItem("tab") || "방문";
+let cur = store.getItem("tab");
+if (!GROUPS.some(g => g.key === cur)) cur = GROUPS[0].key;
 const $ = id => document.getElementById(id);
 const key = c => c.site + ":" + c.id;
 const esc = s => String(s ?? "").replace(/[&<>"]/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]));
@@ -98,7 +107,7 @@ function renderTabs() {
     return `<button class="tab ${g.key===cur?"on":""}" data-k="${g.key}">${g.label}${n?`<span class="n">NEW ${n}</span>`:""}</button>`;
   }).join("");
   document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
-    cur = b.dataset.k; store.setItem("tab", cur);
+    cur = b.dataset.k; store.setItem("tab", cur); region = "";
     $("onlyNew").checked = cur === "배송";  // 택배는 매일 신규 위주로
     render();
   });
@@ -106,8 +115,7 @@ function renderTabs() {
 
 function card(c) {
   const v = visited.has(key(c));
-  const rankTag = c.group === "방문" && c.rank < 3
-    ? `<span class="tag p${c.rank}" title="${esc(c.why)}">${c.rank}순위</span>` : "";
+  const rankTag = "";
   const money = c.reward ? `<span class="tag money">${c.reward.toLocaleString()}원</span>` : "";
   return `<a class="card ${v?"visited":""}" href="${esc(c.url)}" target="_blank" rel="noopener" data-k="${esc(key(c))}">
     <div class="thumb" style="${c.image?`background-image:url('${esc(c.image)}')`:""}">${c.new?'<span class="badge">NEW</span>':""}</div>
@@ -117,7 +125,7 @@ function card(c) {
         ${c.channel?`<span class="tag">${esc(c.channel)}</span>`:""}
         ${c.region?`<span class="tag">${esc(c.region)}</span>`:""}${money}</div>
       <div class="foot">${c.deadline?"마감 "+esc(c.deadline):""}${c.category?" · "+esc(c.category):""}${c.platform?" · "+esc(c.platform):""}</div>
-      ${c.why && c.rank < 3 ? `<div class="foot">📍 ${esc(c.why)}</div>` : ""}
+      ${c.place && c.place !== "전국" ? `<div class="foot">📍 ${esc(c.place)} · ${esc(c.why)}</div>` : ""}
     </div></a>`;
 }
 
@@ -135,14 +143,21 @@ function render() {
     deadline: (a,b) => (a.deadline||"9999").localeCompare(b.deadline||"9999"),
     reward: (a,b) => (b.reward||0) - (a.reward||0),
   }[sort];
-  $("main").innerHTML = g.sections.map(([rank, label]) => {
-    const part = list.filter(c => c.rank === rank).sort(cmp);
-    return `<h2>${label} <small>${part.length}건</small></h2>` +
-      (part.length ? `<div class="grid">${part.map(card).join("")}</div>` : `<div class="empty">해당 캠페인이 없습니다.</div>`);
-  }).join("") +
+  const parts = g.sections.map(([label, f]) => [label, list.filter(f).sort(cmp)]);
+  // 키워드 탭: 지역 버튼(건수 포함) + 고른 지역만, 빈 지역은 묶음을 생략
+  const chips = g.visit ? `<div class="chips">` +
+    [["", "전체", list.length], ...parts.map(([l, p]) => [l, l, p.length])].map(([v, l, n]) =>
+      `<button class="chip ${v===region?"on":""} ${n?"":"zero"}" data-r="${esc(v)}">${esc(l)} <b>${n}</b></button>`).join("") +
+    `</div>` : "";
+  const shown = parts.filter(([l, p]) => g.visit ? (region ? l === region : p.length) : true);
+  $("main").innerHTML = chips + (shown.length ? shown.map(([label, part]) =>
+    `<h2>${esc(label)} <small>${part.length}건</small></h2>` +
+      (part.length ? `<div class="grid">${part.map(card).join("")}</div>` : `<div class="empty">해당 캠페인이 없습니다.</div>`)
+  ).join("") : `<div class="empty">해당 캠페인이 없습니다.</div>`) +
   `<div class="status">수집 상태: ${DATA.status.map(s => s.ok ? `${esc(s.site)} ${s.count}건`
       : s.skipped ? `<span title="${esc(s.error)}">${esc(s.site)} 제외(서버 접속 불가)</span>`
       : `<span class="bad" title="${esc(s.error)}">${esc(s.site)} 실패</span>`).join(" · ")}</div>`;
+  document.querySelectorAll(".chip").forEach(b => b.onclick = () => { region = b.dataset.r; render(); });
   document.querySelectorAll("a.card").forEach(a => a.addEventListener("click", () => {
     visited.add(a.dataset.k); store.setItem("visited", JSON.stringify([...visited]));
     setTimeout(render, 300);

@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+report.html
+data/raw.json
+site/

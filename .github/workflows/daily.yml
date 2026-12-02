@@ -1,0 +1,58 @@
+# 집사리뷰픽 — 매일 아침 자동 수집 후 결과 페이지 게시
+name: 집사리뷰픽 매일 수집
+
+on:
+  schedule:
+    - cron: "0 22 * * *"   # 매일 한국시간 오전 7시 (UTC 22시)
+  workflow_dispatch:         # GitHub 화면에서 'Run workflow' 버튼으로 바로 실행
+
+permissions:
+  contents: write   # 신규 표시 기록(data/)을 저장소에 저장
+  pages: write
+  id-token: write
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TZ: Asia/Seoul
+      PYTHONIOENCODING: utf-8
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+
+      - name: 수집
+        run: python run.py --no-open
+
+      - name: 신규 표시 기록 저장
+        run: |
+          git config user.name "jipsa-reviewpick-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/seen.json data/detail_cache.json
+          git diff --cached --quiet || git commit -m "수집 기록 $(date +%F)"
+          git push
+
+      - name: 페이지 준비
+        run: |
+          mkdir -p site
+          cp report.html site/index.html
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -36,7 +36,7 @@ def _get(url, params):
     try:
         return get(url, params=params)
     except requests.Timeout:
-        r = _session.get(url, params=params, timeout=120)
+        r = _session.get(url, params=params, timeout=(10, 120))
         r.raise_for_status()
         return r
 
@@ -149,22 +149,32 @@ def _parse(html, ct, today):
     return out
 
 
+CHUNK = 20  # 한 번에 20페이지(600건)씩. 100페이지를 한 번에 달라고 하면 서버가 502를 내기도 한다.
+
+
 def fetch():
+    """page=K, lpage=N 을 주면 (K-1)*N+1 ~ K*N 페이지를 준다 → N=CHUNK 덩어리로 나눠 받는다."""
     today = datetime.date.today()
     seen = {}
     for ct, area1, lpage in LISTS:
-        params = {"ct": ct, "lpage": lpage}
-        if area1:
-            params.update({"area1": area1, "area2": "전체"})
-        try:
-            r = _get(f"{BASE}/taste", params)
-        except Exception as e:  # 한 목록이 실패해도 나머지는 계속
-            print(f"[dinnerqueen] {ct}/{area1}: {e!r}", file=sys.stderr)
-            continue
-        items = _parse(r.text, ct, today)
-        if len(items) >= PER_PAGE * lpage:
-            print(f"[dinnerqueen] {ct}/{area1}: {len(items)}건에서 잘렸을 수 있음 (lpage={lpage})",
+        size = min(lpage, CHUNK)
+        got = 0
+        for block in range(1, -(-lpage // size) + 1):
+            params = {"ct": ct, "lpage": size, "page": block}
+            if area1:
+                params.update({"area1": area1, "area2": "전체"})
+            try:
+                r = _get(f"{BASE}/taste", params)
+            except Exception as e:  # 한 목록이 실패해도 나머지는 계속
+                print(f"[dinnerqueen] {ct}/{area1} {block}: {e!r}", file=sys.stderr)
+                break
+            items = _parse(r.text, ct, today)
+            got += len(items)
+            for c in items:
+                seen.setdefault(c["id"], c)
+            if len(items) < PER_PAGE * size:
+                break
+        else:
+            print(f"[dinnerqueen] {ct}/{area1}: {got}건에서 잘렸을 수 있음 (lpage={lpage})",
                   file=sys.stderr)
-        for c in items:
-            seen.setdefault(c["id"], c)
     return list(seen.values())

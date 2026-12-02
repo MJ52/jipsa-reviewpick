@@ -5,6 +5,7 @@ report.html 을 만들어 브라우저로 엽니다.
 """
 import importlib
 import json
+import os
 import re
 import sys
 import traceback
@@ -58,12 +59,29 @@ def load_config():
     return json.loads((BASE / "config.json").read_text(encoding="utf-8"))
 
 
+def skipped_sites():
+    """환경변수 JIPSA_SKIP="강남맛집,모블" 로 뺄 사이트 지정 (GitHub 서버는 해외라 막힌 곳이 있음)."""
+    return {s.strip() for s in os.environ.get("JIPSA_SKIP", "").split(",") if s.strip()}
+
+
 def collect():
     results, status = [], []
+    skip = skipped_sites()
     for name, mod in SCRAPERS.items():
+        if name in skip:
+            print(f"[{name}] 건너뜀 (JIPSA_SKIP)", flush=True)
+            status.append({"site": name, "ok": False, "skipped": True,
+                           "error": "서버에서 접속할 수 없는 사이트라 건너뜀"})
+            continue
         print(f"[{name}] 수집 중...", flush=True)
         try:
-            items = importlib.import_module(f"scrapers.{mod}").fetch()
+            module = importlib.import_module(f"scrapers.{mod}")
+            if mod == "momcrews":
+                # 직접 못 모은 사이트(강남맛집 등)는 체험단시대에 모인 것으로라도 가져온다
+                excl = tuple(p for p in ("강남맛집", "디너의여왕", "리뷰플레이스") if p not in skip)
+                items = module.fetch(exclude_platforms=excl)
+            else:
+                items = module.fetch()
             results += items
             status.append({"site": name, "ok": True, "count": len(items)})
             print(f"   {len(items)}건")

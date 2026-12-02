@@ -141,6 +141,7 @@ function render() {
       (part.length ? `<div class="grid">${part.map(card).join("")}</div>` : `<div class="empty">해당 캠페인이 없습니다.</div>`);
   }).join("") +
   `<div class="status">수집 상태: ${DATA.status.map(s => s.ok ? `${esc(s.site)} ${s.count}건`
+      : s.skipped ? `<span title="${esc(s.error)}">${esc(s.site)} 제외(서버 접속 불가)</span>`
       : `<span class="bad" title="${esc(s.error)}">${esc(s.site)} 실패</span>`).join(" · ")}</div>`;
   document.querySelectorAll("a.card").forEach(a => a.addEventListener("click", () => {
     visited.add(a.dataset.k); store.setItem("visited", JSON.stringify([...visited]));

@@ -12,17 +12,21 @@ _session.headers.update({"User-Agent": UA, "Accept-Language": "ko-KR,ko;q=0.9"})
 def get(url, delay=1.0, **kw):
     """서버 부담을 줄이려고 요청마다 잠깐 쉬고 가져온다."""
     time.sleep(delay)
-    kw.setdefault("timeout", 20)
+    # (접속 대기, 응답 대기) — 접속이 막힌 사이트에서 오래 멈추지 않도록 접속 대기는 10초
+    read = kw.pop("timeout", 20)
+    read = read[1] if isinstance(read, tuple) else read
     for attempt in range(3):  # 서버가 연결을 끊으면 잠깐 쉬었다가 최대 3번까지 다시 시도
         try:
-            r = _session.get(url, **kw)
+            r = _session.get(url, timeout=(10, read), **kw)
             r.raise_for_status()
             break
+        except requests.ConnectTimeout:
+            raise  # 접속 자체가 안 되면 다시 해도 소용없다
         except (requests.ConnectionError, requests.Timeout):
             if attempt == 2:
                 raise
             time.sleep(5 * (attempt + 1))
-            kw["timeout"] = max(kw["timeout"], 120)
+            read = max(read, 120)
     if not r.encoding or r.encoding.lower() == "iso-8859-1":
         r.encoding = r.apparent_encoding
     return r

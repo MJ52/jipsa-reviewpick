@@ -22,6 +22,7 @@ jobs:
     env:
       TZ: Asia/Seoul
       PYTHONIOENCODING: utf-8
+      JIPSA_SKIP: 강남맛집,모블   # 해외 서버에서 막힌 사이트 (강남맛집은 체험단시대 경유로 일부 수집)
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}

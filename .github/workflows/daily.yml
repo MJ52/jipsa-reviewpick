@@ -3,10 +3,16 @@ name: 집사리뷰픽 매일 수집
 
 on:
   schedule:
-    - cron: "30 1 * * *"   # 매일 한국시간 오전 10시 30분 (UTC 1시 30분)
+    # GitHub 예약 실행은 가끔 빠지거나 늦어져서, 10시 30분 이후 몇 번 더 예약해 둠.
+    # 그날 10시 이후 이미 성공한 실행이 있으면 뒤의 예약은 바로 건너뜀.
+    - cron: "30 1 * * *"   # 한국시간 10:30
+    - cron: "47 1 * * *"   # 10:47 (예비)
+    - cron: "13 2 * * *"   # 11:13 (예비)
+    - cron: "41 2 * * *"   # 11:41 (예비)
   workflow_dispatch:         # GitHub 화면에서 'Run workflow' 버튼으로 바로 실행
 
 permissions:
+  actions: read     # 오늘 이미 수집했는지 확인
   contents: write   # 신규 표시 기록(data/)을 저장소에 저장
   pages: write
   id-token: write
@@ -16,7 +22,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.c.outputs.run }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          since="$(date -u +%Y-%m-%d)T01:00:00Z"   # 오늘 한국시간 10시
+          n=$(gh run list -R "${{ github.repository }}" --workflow daily.yml --limit 20                 --json databaseId,createdAt,conclusion                 --jq "[.[] | select(.databaseId != ${{ github.run_id }} and .createdAt >= \"$since\" and .conclusion == \"success\")] | length")
+          echo "오늘 10시 이후 성공한 실행: $n"
+          if [ "$n" = "0" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
+
   collect:
+    needs: check
+    if: needs.check.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

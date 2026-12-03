@@ -67,6 +67,7 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add data/seen.json data/detail_cache.json
           git diff --cached --quiet || git commit -m "수집 기록 $(date +%F)"
+          git pull --rebase
           git push
 
       - name: 페이지 준비

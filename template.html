@@ -58,7 +58,16 @@
   .editor textarea { width:100%; box-sizing:border-box; font:inherit; font-size:14px; border:1px solid var(--line); border-radius:6px; padding:6px; }
   .editor button { margin:6px 6px 0 0; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:var(--card); font-size:13px; cursor:pointer; }
   .editor button.go { background:var(--acc); border-color:var(--acc); color:#fff; }
-  .chip.zero { color:var(--sub); } .chip.zero b { color:var(--sub); font-weight:400; }
+  .chip.zero { color:var(--sub); }
+  .thumb .star { position:absolute; top:4px; right:4px; width:32px; height:32px; border-radius:50%; border:none; padding:0;
+    background:rgba(255,255,255,.92); box-shadow:0 1px 3px rgba(0,0,0,.2); font-size:18px; line-height:32px; color:#f59e0b; cursor:pointer; }
+  .wishbar { display:flex; gap:6px; margin-top:6px; }
+  .wishbar button { flex:1; padding:6px 4px; border-radius:6px; border:1px solid var(--line); background:var(--card); font-size:12px; cursor:pointer; color:var(--ink); }
+  .wishbar button.done { background:#16a34a; border-color:#16a34a; color:#fff; }
+  a.card.applied { opacity:.65; }
+  .tag.gone { background:#f3f4f6; color:var(--sub); }
+  .wishtools { margin:4px 0 8px; font-size:12px; color:var(--sub); }
+  .wishtools button { margin-left:6px; padding:4px 10px; border-radius:6px; border:1px solid var(--line); background:var(--card); font-size:12px; cursor:pointer; } .chip.zero b { color:var(--sub); font-weight:400; }
   .status { font-size:12px; color:var(--sub); margin-top:30px; }
   .status .bad { color:var(--new); }
   /* 휴대폰 화면 */
@@ -98,12 +107,17 @@ const GROUPS = [
       sections:k.regions.map(r => [r, c => c.place === r])})),
   {key:"배송", label:"택배·제품", sections:[["유아·아동·밀키트", c => c.rank === 1], ["기타 제품", c => c.rank === 2]]},
   {key:"기자단", label:"기자단", sections:[["1만원 이상", c => c.rank === 1], ["금액 확인 필요", c => c.rank === 3]]},
+  {key:"__wish", label:"☆ 찜", wish:true, sections:[]},
 ];
 let region = "";  // 키워드 탭 안에서 고른 지역 ("" = 전체)
 // 저장소를 못 쓰는 환경(일부 미리보기 등)에서도 화면은 뜨도록
 const store = (() => { try { localStorage.setItem("_t", "1"); return localStorage; }
   catch (e) { const m = {}; return { getItem: k => m[k] ?? null, setItem: (k, v) => { m[k] = v; } }; } })();
 const visited = new Set(JSON.parse(store.getItem("visited") || "[]"));
+// 찜: {캠페인키: {c: 찜할 때의 내용, at: 찜한 시각, applied: 신청 완료}} — 이 기기에 저장
+let wish = JSON.parse(store.getItem("wish") || "{}");
+const saveWish = () => store.setItem("wish", JSON.stringify(wish));
+let wishFilter = "";   // "" 전체 · "todo" 신청 전 · "done" 신청 완료
 // 로그인 유지되는 사이트 (링크 주소 기준)
 const KEEP = DATA.login_keep || {};
 const host = u => { try { return new URL(u).host; } catch (e) { return ""; } };
@@ -132,6 +146,12 @@ let cur = store.getItem("tab");
 if (!GROUPS.some(g => g.key === cur)) cur = GROUPS[0].key;
 const $ = id => document.getElementById(id);
 const key = c => c.site + ":" + c.id;
+const BYKEY = new Map(DATA.items.map(c => [c.site + ":" + c.id, c]));
+function toggleWish(k) {
+  if (wish[k]) delete wish[k];
+  else if (BYKEY.has(k)) wish[k] = {c: BYKEY.get(k), at: Date.now(), applied: false};
+  saveWish();
+}
 const esc = s => String(s ?? "").replace(/[&<>"]/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[m]));
 
 $("meta").textContent = `업데이트 ${DATA.generated} · 조건에 맞는 캠페인 ${DATA.items.length}건` +
@@ -142,6 +162,8 @@ $("keepOnly").checked = (store.getItem("keepOnly") ?? "1") === "1";
 
 function renderTabs() {
   $("tabs").innerHTML = GROUPS.map(g => {
+    if (g.wish) { const w = Object.values(wish), n = w.filter(x => !x.applied).length;
+      return `<button class="tab ${g.key===cur?"on":""}" data-k="${g.key}">${g.label} ${w.length ? n + "/" + w.length : ""}</button>`; }
     const n = DATA.items.filter(c => c.group === g.key && c.new).length;
     return `<button class="tab ${g.key===cur?"on":""}" data-k="${g.key}">${g.label}${n?`<span class="n">NEW ${n}</span>`:""}</button>`;
   }).join("");
@@ -163,26 +185,107 @@ function dleft(c) {
 }
 const byDeadline = (a, b) => (dleft(a) ?? 9999) - (dleft(b) ?? 9999);
 
-function card(c) {
+function card(c, extra = "", cls = "") {
   const v = visited.has(key(c));
   const d = dleft(c);
   const rankTag = d === null ? "" : `<span class="tag ${d <= SOON ? "due" : ""}">${d === 0 ? "오늘 마감" : "D-" + d}</span>`;
   const money = c.reward ? `<span class="tag money">${c.reward.toLocaleString()}원</span>` : "";
-  return `<a class="card ${v?"visited":""}" href="${esc(c.url)}" target="_blank" rel="noopener" data-k="${esc(key(c))}">
-    <div class="thumb" style="${c.image?`background-image:url('${esc(c.image)}')`:""}">${c.new?'<span class="badge">NEW</span>':""}</div>
+  return `<a class="card ${v?"visited":""} ${cls}" href="${esc(c.url)}" target="_blank" rel="noopener" data-k="${esc(key(c))}">
+    <div class="thumb" style="${c.image?`background-image:url('${esc(c.image)}')`:""}">${c.new?'<span class="badge">NEW</span>':""}<button class="star" data-w="${esc(key(c))}" title="찜">${wish[key(c)]?"★":"☆"}</button></div>
     <div class="body">
       <div class="title">${esc(c.title)}</div>
       <div class="tags"><span class="tag site">${keeps(c) ? "🔑 " : ""}${esc(c.site)}</span>${rankTag}
         ${c.channel?`<span class="tag">${esc(c.channel)}</span>`:""}
         ${c.region?`<span class="tag">${esc(c.region)}</span>`:""}${money}</div>
       <div class="foot">${c.deadline?"마감 "+esc(c.deadline):""}${c.category?" · "+esc(c.category):""}${c.platform?" · "+esc(c.platform):""}</div>
-      ${c.place && c.place !== "전국" ? `<div class="foot">📍 ${esc(c.place)} · ${esc(c.why)}</div>` : ""}
+      ${c.place && c.place !== "전국" ? `<div class="foot">📍 ${esc(c.place)} · ${esc(c.why)}</div>` : ""}${extra}
     </div></a>`;
+}
+
+// 찜 탭: 찜 키워드(등록·삭제)에 맞는 캠페인을 키워드별로 + 직접 ☆ 찜한 캠페인. 신청 완료 표시 가능
+const MORE = 30;
+let wishKw = "", wishMore = {};
+function renderWish() {
+  const q = $("q").value.trim(), site = $("site").value;
+  const ok = c => (!site || c.site === site) && (!q || (c.title + " " + (c.region||"") + " " + (c.category||"")).includes(q));
+  const vf = c => wishFilter === "new" ? c.new : wishFilter === "soon" ? (dleft(c) !== null && dleft(c) <= SOON) : true;
+  const applied = k => wish[k] && wish[k].applied;
+  const sortW = (a, b) => (!!applied(key(a)) - !!applied(key(b))) || byDeadline(a, b);
+  // 찜 키워드 등록·삭제
+  const pool = DATA.items.filter(c => (!$("keepOnly").checked || keeps(c)) && ok(c) && vf(c));
+  const kws = Object.entries(myCats);
+  if (wishKw && !(wishKw in myCats)) wishKw = "";
+  const kwBox = `<div class="chips"><span class="lbl">찜 키워드</span>` +
+    kws.map(([n, ws]) => { const k = pool.filter(c => hitMine(c, ws)).length;
+      return `<button class="chip mine ${n===wishKw?"on":""} ${k?"":"zero"}" data-kw="${esc(n)}">${esc(n)} <b>${k}</b></button>` +
+             `<button class="chip edit" data-kdel="${esc(n)}" title="삭제">×</button>`; }).join("") + `</div>` +
+    `<div class="chips"><input id="kwAdd" placeholder="키워드 등록 (예: 딸기 / 반려: 강아지, 고양이)" style="flex:1;min-width:180px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:14px">` +
+    `<button class="chip on" id="kwAddBtn">등록</button><button class="chip edit" id="myEdit">✏️ 단어 수정</button></div>` +
+    (editing ? `<div class="editor"><p>한 줄에 하나씩: <b>키워드: 단어, 단어, …</b> 또는 단어만. 빼고 싶은 단어는 앞에 <b>-</b> (예: -앰플)</p>
+      <textarea id="myText" rows="6">${esc(catsToText(myCats))}</textarea>
+      <button class="go" id="mySave">저장</button><button id="myCancel">취소</button><button id="myReset">처음 값으로</button></div>` : "");
+  const chips = `<div class="chips">` + [["", "전체"], ["new", "🆕 신규"], ["soon", `⏰ 마감임박(${SOON}일 이내)`]]
+    .map(([v, l]) => `<button class="chip ${v===wishFilter?"on":""} ${v==="soon"?"soon":""} ${v==="new"?"fresh":""}" data-wf="${v}">${l}</button>`).join("") + `</div>`;
+  const bar = (k, w) => `<div class="wishbar"><button class="${w && w.applied?"done":""}" data-ap="${esc(k)}">${w && w.applied ? "✅ 신청 완료" : "신청 완료 표시"}</button>` +
+    (w ? `<button data-del="${esc(k)}">찜 해제</button>` : "") + `</div>`;
+  // ★ 직접 찜한 캠페인
+  const starred = Object.entries(wish).map(([k, w]) => ({c: BYKEY.get(k) || w.c, k, w, gone: !BYKEY.has(k)}))
+    .filter(x => ok(x.c) && vf(x.c)).sort((a, b) => (a.w.applied - b.w.applied) || byDeadline(a.c, b.c));
+  const doneN = Object.values(wish).filter(w => w.applied).length;
+  let html = "";
+  if (!wishKw && starred.length) html += `<h2>★ 직접 찜한 캠페인 <small>${starred.length}건</small>` +
+      (doneN ? ` <button class="chip edit" id="clearDone">신청 완료 ${doneN}건 지우기</button>` : "") + `</h2><div class="grid">` +
+    starred.map(({c, k, w, gone}) => card(c, (gone ? '<div class="tags"><span class="tag gone">오늘 목록엔 없음(마감 가능성)</span></div>' : "") + bar(k, w),
+      w.applied ? "applied" : "")).join("") + `</div>`;
+  // 키워드별 캠페인
+  kws.filter(([n]) => !wishKw || n === wishKw).forEach(([n, ws]) => {
+    const xs = pool.filter(c => hitMine(c, ws)).sort(sortW);
+    const lim = wishMore[n] || MORE;
+    html += `<h2>${esc(n)} <small>${xs.length}건 · 마감 빠른 순</small></h2>` + (xs.length
+      ? `<div class="grid">${xs.slice(0, lim).map(c => card(c, bar(key(c), wish[key(c)]), applied(key(c)) ? "applied" : "")).join("")}</div>` +
+        (xs.length > lim ? `<button class="chip" data-more="${esc(n)}" style="margin:8px 0">더 보기 (${xs.length - lim}건 남음)</button>` : "")
+      : `<div class="empty">맞는 캠페인이 없습니다.</div>`);
+  });
+  $("main").innerHTML = kwBox + chips + (html || `<div class="empty">찜 키워드를 등록하거나, 다른 탭에서 카드의 ☆를 눌러 주세요.</div>`) +
+    `<div class="wishtools">찜 키워드와 찜한 캠페인은 이 기기에 저장됩니다.</div>`;
+  document.querySelectorAll(".chip[data-wf]").forEach(b => b.onclick = () => { wishFilter = b.dataset.wf; render(); });
+  document.querySelectorAll(".chip[data-kw]").forEach(b => b.onclick = () => { wishKw = wishKw === b.dataset.kw ? "" : b.dataset.kw; render(); });
+  document.querySelectorAll(".chip[data-more]").forEach(b => b.onclick = () => { wishMore[b.dataset.more] = (wishMore[b.dataset.more] || MORE) + MORE * 2; render(); });
+  document.querySelectorAll(".chip[data-kdel]").forEach(b => b.onclick = () => {
+    if (confirm(`'${b.dataset.kdel}' 찜 키워드를 삭제할까요?`)) { delete myCats[b.dataset.kdel]; store.setItem("myCats", JSON.stringify(myCats)); render(); } });
+  const add = () => { const t = $("kwAdd").value.trim(); if (!t) return;
+    Object.assign(myCats, textToCats(t)); store.setItem("myCats", JSON.stringify(myCats)); render(); };
+  $("kwAddBtn").onclick = add;
+  $("kwAdd").onkeydown = e => { if (e.key === "Enter") add(); };
+  $("myEdit").onclick = () => { editing = !editing; render(); };
+  if (editing) {
+    $("mySave").onclick = () => { myCats = textToCats($("myText").value); store.setItem("myCats", JSON.stringify(myCats)); editing = false; render(); };
+    $("myCancel").onclick = () => { editing = false; render(); };
+    $("myReset").onclick = () => { $("myText").value = catsToText(DATA.my_default || {}); };
+  }
+  const stop = (b, f) => b.onclick = e => { e.preventDefault(); e.stopPropagation(); f(); saveWish(); render(); };
+  document.querySelectorAll("[data-ap]").forEach(b => stop(b, () => { const k = b.dataset.ap;
+    if (wish[k]) wish[k].applied = !wish[k].applied; else if (BYKEY.has(k)) wish[k] = {c: BYKEY.get(k), at: Date.now(), applied: true}; }));
+  document.querySelectorAll("[data-del]").forEach(b => stop(b, () => { delete wish[b.dataset.del]; }));
+  if ($("clearDone")) $("clearDone").onclick = () => {
+    if (confirm(`신청 완료 ${doneN}건을 찜 목록에서 지울까요?`)) {
+      Object.keys(wish).forEach(k => { if (wish[k].applied) delete wish[k]; }); saveWish(); render(); } };
+  bindCards();
+}
+
+function bindCards() {
+  document.querySelectorAll(".star").forEach(b => b.onclick = e => {
+    e.preventDefault(); e.stopPropagation(); toggleWish(b.dataset.w); render(); });
+  document.querySelectorAll("a.card").forEach(a => a.addEventListener("click", () => {
+    visited.add(a.dataset.k); store.setItem("visited", JSON.stringify([...visited]));
+    setTimeout(render, 300);
+  }));
 }
 
 function render() {
   renderTabs();
   const g = GROUPS.find(x => x.key === cur);
+  if (g.wish) return renderWish();
   const q = $("q").value.trim(), site = $("site").value, sort = $("sort").value;
   const base = DATA.items.filter(c => c.group === cur
     && (!$("keepOnly").checked || keeps(c))
@@ -192,7 +295,7 @@ function render() {
     && (!q || (c.title + " " + c.region + " " + c.category + " " + (c.why||"")).includes(q)));
   let list = mine ? base.filter(c => hitMine(c, myCats[mine])) : base;
   // 내 분류 버튼 줄 (+ 편집창)
-  const mineRow = `<div class="chips"><span class="lbl">내 분류</span>` +
+  const mineRow = `<div class="chips"><span class="lbl">찜 키워드</span>` +
     Object.entries(myCats).map(([n, ws]) => { const k = base.filter(c => hitMine(c, ws)).length;
       return `<button class="chip mine ${n===mine?"on":""} ${k?"":"zero"}" data-m="${esc(n)}">${esc(n)} <b>${k}</b></button>`; }).join("") +
     `<button class="chip edit" id="myEdit">✏️ ${Object.keys(myCats).length ? "편집" : "단어 추가"}</button></div>` +
@@ -236,10 +339,7 @@ function render() {
     $("myCancel").onclick = () => { editing = false; render(); };
     $("myReset").onclick = () => { $("myText").value = catsToText(DATA.my_default || {}); };
   }
-  document.querySelectorAll("a.card").forEach(a => a.addEventListener("click", () => {
-    visited.add(a.dataset.k); store.setItem("visited", JSON.stringify([...visited]));
-    setTimeout(render, 300);
-  }));
+  bindCards();
 }
 ["onlyNew","hideVisited","site","sort"].forEach(id => $(id).onchange = render);
 $("keepOnly").onchange = () => { store.setItem("keepOnly", $("keepOnly").checked ? "1" : "0"); render(); };

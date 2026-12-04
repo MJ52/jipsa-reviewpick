@@ -49,6 +49,15 @@
   .chip.soon.on { background:var(--new); border-color:var(--new); } .chip.soon.on b { color:#fff; }
   .tag.due { background:#fee2e2; color:#b91c1c; font-weight:600; }
   .chip.fresh { border-color:#93c5fd; }
+  .chip.mine { border-color:#86efac; } .chip.mine b { color:#16a34a; }
+  .chip.mine.on { background:#16a34a; border-color:#16a34a; color:#fff; } .chip.mine.on b { color:#fff; }
+  .chip.edit { color:var(--sub); border-style:dashed; }
+  .lbl { font-size:12px; color:var(--sub); align-self:center; margin-right:2px; }
+  .editor { border:1px solid var(--line); background:var(--card); border-radius:10px; padding:10px; margin:4px 0 10px; font-size:13px; }
+  .editor p { margin:0 0 6px; color:var(--sub); }
+  .editor textarea { width:100%; box-sizing:border-box; font:inherit; font-size:14px; border:1px solid var(--line); border-radius:6px; padding:6px; }
+  .editor button { margin:6px 6px 0 0; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:var(--card); font-size:13px; cursor:pointer; }
+  .editor button.go { background:var(--acc); border-color:var(--acc); color:#fff; }
   .chip.zero { color:var(--sub); } .chip.zero b { color:var(--sub); font-weight:400; }
   .status { font-size:12px; color:var(--sub); margin-top:30px; }
   .status .bad { color:var(--new); }
@@ -71,6 +80,7 @@
 <div class="bar">
   <label><input type="checkbox" id="onlyNew"> NEW만 보기</label>
   <label><input type="checkbox" id="hideVisited" checked> 열어본 것 숨기기</label>
+  <label title="한 번 로그인해 두면 로그아웃 전까지 유지되는 사이트"><input type="checkbox" id="keepOnly"> 🔑 로그인 유지 사이트만</label>
   <select id="site"><option value="">전체 사이트</option></select>
   <select id="sort">
     <option value="new">최신 등록순</option>
@@ -94,6 +104,30 @@ let region = "";  // 키워드 탭 안에서 고른 지역 ("" = 전체)
 const store = (() => { try { localStorage.setItem("_t", "1"); return localStorage; }
   catch (e) { const m = {}; return { getItem: k => m[k] ?? null, setItem: (k, v) => { m[k] = v; } }; } })();
 const visited = new Set(JSON.parse(store.getItem("visited") || "[]"));
+// 로그인 유지되는 사이트 (링크 주소 기준)
+const KEEP = DATA.login_keep || {};
+const host = u => { try { return new URL(u).host; } catch (e) { return ""; } };
+const keeps = c => host(c.url) in KEEP;
+// 내 분류: {이름: [단어...]} — 이 기기에 저장, 처음엔 config의 기본값
+let myCats = JSON.parse(store.getItem("myCats") || "null") || DATA.my_default || {};
+let mine = store.getItem("mine") || "";   // 고른 내 분류 ("" = 안 고름)
+if (!(mine in myCats)) mine = "";
+let editing = false;
+// 단어 중 하나라도 들어가면 포함, '-단어'가 들어가면 제외
+const hitMine = (c, words) => { const t = (c.title + " " + (c.category || "")).toLowerCase();
+  const has = w => t.includes(w.toLowerCase());
+  return words.some(w => w && w[0] !== "-" && has(w)) && !words.some(w => w[0] === "-" && w.length > 1 && has(w.slice(1))); };
+const catsToText = o => Object.entries(o).map(([n, ws]) => ws.length === 1 && ws[0] === n ? n : `${n}: ${ws.join(", ")}`).join("\n");
+function textToCats(t) {
+  const o = {};
+  t.split("\n").map(l => l.trim()).filter(Boolean).forEach(l => {
+    const i = l.search(/[:：]/);
+    const name = (i < 0 ? l : l.slice(0, i)).trim();
+    const ws = i < 0 ? [name] : l.slice(i + 1).split(/[,，、]/).map(w => w.trim()).filter(Boolean);
+    if (name && ws.length) o[name] = ws;
+  });
+  return o;
+}
 let cur = store.getItem("tab");
 if (!GROUPS.some(g => g.key === cur)) cur = GROUPS[0].key;
 const $ = id => document.getElementById(id);
@@ -104,6 +138,7 @@ $("meta").textContent = `업데이트 ${DATA.generated} · 조건에 맞는 캠�
   (DATA.first_run ? " · 첫 실행이라 모든 캠페인이 NEW로 표시됩니다" : "");
 [...new Set(DATA.items.map(c => c.site))].sort().forEach(s => $("site").add(new Option(s, s)));
 if (cur === "배송") $("onlyNew").checked = true;
+$("keepOnly").checked = (store.getItem("keepOnly") ?? "1") === "1";
 
 function renderTabs() {
   $("tabs").innerHTML = GROUPS.map(g => {
@@ -111,7 +146,7 @@ function renderTabs() {
     return `<button class="tab ${g.key===cur?"on":""}" data-k="${g.key}">${g.label}${n?`<span class="n">NEW ${n}</span>`:""}</button>`;
   }).join("");
   document.querySelectorAll(".tab").forEach(b => b.onclick = () => {
-    cur = b.dataset.k; store.setItem("tab", cur); region = "";
+    cur = b.dataset.k; store.setItem("tab", cur); region = ""; mine = ""; store.setItem("mine", "");
     $("onlyNew").checked = cur === "배송";  // 택배는 매일 신규 위주로
     render();
   });
@@ -137,7 +172,7 @@ function card(c) {
     <div class="thumb" style="${c.image?`background-image:url('${esc(c.image)}')`:""}">${c.new?'<span class="badge">NEW</span>':""}</div>
     <div class="body">
       <div class="title">${esc(c.title)}</div>
-      <div class="tags"><span class="tag site">${esc(c.site)}</span>${rankTag}
+      <div class="tags"><span class="tag site">${keeps(c) ? "🔑 " : ""}${esc(c.site)}</span>${rankTag}
         ${c.channel?`<span class="tag">${esc(c.channel)}</span>`:""}
         ${c.region?`<span class="tag">${esc(c.region)}</span>`:""}${money}</div>
       <div class="foot">${c.deadline?"마감 "+esc(c.deadline):""}${c.category?" · "+esc(c.category):""}${c.platform?" · "+esc(c.platform):""}</div>
@@ -149,11 +184,21 @@ function render() {
   renderTabs();
   const g = GROUPS.find(x => x.key === cur);
   const q = $("q").value.trim(), site = $("site").value, sort = $("sort").value;
-  let list = DATA.items.filter(c => c.group === cur
+  const base = DATA.items.filter(c => c.group === cur
+    && (!$("keepOnly").checked || keeps(c))
     && (!$("onlyNew").checked || c.new)
     && (!$("hideVisited").checked || !visited.has(key(c)))
     && (!site || c.site === site)
     && (!q || (c.title + " " + c.region + " " + c.category + " " + (c.why||"")).includes(q)));
+  let list = mine ? base.filter(c => hitMine(c, myCats[mine])) : base;
+  // 내 분류 버튼 줄 (+ 편집창)
+  const mineRow = `<div class="chips"><span class="lbl">내 분류</span>` +
+    Object.entries(myCats).map(([n, ws]) => { const k = base.filter(c => hitMine(c, ws)).length;
+      return `<button class="chip mine ${n===mine?"on":""} ${k?"":"zero"}" data-m="${esc(n)}">${esc(n)} <b>${k}</b></button>`; }).join("") +
+    `<button class="chip edit" id="myEdit">✏️ ${Object.keys(myCats).length ? "편집" : "단어 추가"}</button></div>` +
+    (editing ? `<div class="editor"><p>한 줄에 하나씩 적어 주세요. <b>분류이름: 단어, 단어, …</b> 또는 단어만 적어도 됩니다. 빼고 싶은 단어는 앞에 <b>-</b> (예: -앰플)<br>제목·분류에 단어가 들어간 캠페인을 모아 보여줍니다. (이 기기에 저장)</p>
+      <textarea id="myText" rows="6" placeholder="🍎 과일: 사과, 귤, 딸기, 주스&#10;밀키트&#10;🐶 반려동물: 강아지, 고양이, 사료">${esc(catsToText(myCats))}</textarea>
+      <button class="go" id="mySave">저장</button><button id="myCancel">취소</button><button id="myReset">처음 값으로</button></div>` : "");
   const cmp = {
     new: (a,b) => (b.first_seen||"").localeCompare(a.first_seen||"") || (b.new - a.new),
     deadline: byDeadline,
@@ -174,20 +219,30 @@ function render() {
   const shown = region === SOON_KEY ? [[`⏰ 마감임박 (${SOON}일 이내, 마감 빠른 순)`, soon]]
     : region === NEW_KEY ? [["🆕 오늘 새로 올라온 캠페인", fresh]]
     : parts.filter(([l, p]) => region ? l === region : (g.visit ? p.length : true));
-  $("main").innerHTML = chips + (shown.length ? shown.map(([label, part]) =>
+  $("main").innerHTML = mineRow + chips + (shown.length ? shown.map(([label, part]) =>
     `<h2>${esc(label)} <small>${part.length}건</small></h2>` +
       (part.length ? `<div class="grid">${part.map(card).join("")}</div>` : `<div class="empty">해당 캠페인이 없습니다.</div>`)
   ).join("") : `<div class="empty">해당 캠페인이 없습니다.</div>`) +
   `<div class="status">수집 상태: ${DATA.status.map(s => s.ok ? `${esc(s.site)} ${s.count}건`
       : s.skipped ? `<span title="${esc(s.error)}">${esc(s.site)} 제외(서버 접속 불가)</span>`
       : `<span class="bad" title="${esc(s.error)}">${esc(s.site)} 실패</span>`).join(" · ")}</div>`;
-  document.querySelectorAll(".chip").forEach(b => b.onclick = () => { region = b.dataset.r; render(); });
+  document.querySelectorAll(".chip[data-r]").forEach(b => b.onclick = () => { region = b.dataset.r; render(); });
+  document.querySelectorAll(".chip[data-m]").forEach(b => b.onclick = () => {
+    mine = mine === b.dataset.m ? "" : b.dataset.m; store.setItem("mine", mine); render(); });
+  $("myEdit").onclick = () => { editing = !editing; render(); };
+  if (editing) {
+    $("mySave").onclick = () => { myCats = textToCats($("myText").value); store.setItem("myCats", JSON.stringify(myCats));
+      if (!(mine in myCats)) { mine = ""; store.setItem("mine", ""); } editing = false; render(); };
+    $("myCancel").onclick = () => { editing = false; render(); };
+    $("myReset").onclick = () => { $("myText").value = catsToText(DATA.my_default || {}); };
+  }
   document.querySelectorAll("a.card").forEach(a => a.addEventListener("click", () => {
     visited.add(a.dataset.k); store.setItem("visited", JSON.stringify([...visited]));
     setTimeout(render, 300);
   }));
 }
 ["onlyNew","hideVisited","site","sort"].forEach(id => $(id).onchange = render);
+$("keepOnly").onchange = () => { store.setItem("keepOnly", $("keepOnly").checked ? "1" : "0"); render(); };
 $("q").oninput = render;
 render();
 </script>

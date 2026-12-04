@@ -373,6 +373,8 @@ def build_html(items, status, first_run, cfg):
     payload = {
         "app": APP_NAME,
         "keywords": keywords,
+        "login_keep": cfg.get("로그인_유지", {}).get("주소", {}),
+        "my_default": cfg.get("내_분류_기본값", {}),
         "items": items,
         "status": status,
         "first_run": first_run,

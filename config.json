@@ -134,7 +134,7 @@
   "로그인_유지": {
     "_설명": "한 번 로그인해 두면 로그아웃 전까지 유지되는 사이트(링크 주소 → 사이트 이름). 페이지의 '🔑 로그인 유지 사이트만'에 쓰입니다. 체험단시대는 웹 로그인이 없어(앱 전용) 빠져 있고, 체험단시대가 모아 오는 다른 플랫폼(아싸뷰·파블로 등)은 아직 확인 전입니다.",
     "주소": {
-      "www.revu.net": "레뷰", "www.reviewnote.co.kr": "리뷰노트(네이버 로그인)", "www.modublog.co.kr": "모블",
+      "www.revu.net": "레뷰", "www.reviewnote.co.kr": "리뷰노트(네이버 로그인)",
       "tqueens.net": "티퀸", "www.reviewplace.co.kr": "리뷰플레이스", "dinnerqueen.net": "디너의여왕",
       "xn--939au0g4vj8sq.net": "강남맛집"
     }
@@ -151,7 +151,6 @@
   "사이트": {
     "레뷰": "https://www.revu.net/",
     "리뷰노트": "https://www.reviewnote.co.kr/",
-    "모블": "https://www.modublog.co.kr/",
     "티퀸": "https://tqueens.net/",
     "리뷰플레이스": "https://www.reviewplace.co.kr/",
     "디너의여왕": "https://dinnerqueen.net/",

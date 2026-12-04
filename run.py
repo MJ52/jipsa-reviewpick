@@ -21,7 +21,6 @@ APP_NAME = "집사리뷰픽"
 SCRAPERS = {
     "레뷰": "revu",
     "리뷰노트": "reviewnote",
-    "모블": "modublog",
     "티퀸": "tqueens",
     "리뷰플레이스": "reviewplace",
     "디너의여왕": "dinnerqueen",
@@ -29,7 +28,6 @@ SCRAPERS = {
     "체험단시대": "momcrews",
 }
 HOMEPAGES = {
-    "모블": "https://www.modublog.co.kr/",
     "티퀸": "https://tqueens.net/",
     "리뷰플레이스": "https://www.reviewplace.co.kr/",
     "디너의여왕": "https://dinnerqueen.net/",
@@ -59,7 +57,7 @@ def load_config():
 
 
 def skipped_sites():
-    """환경변수 JIPSA_SKIP="강남맛집,모블" 로 뺄 사이트 지정 (GitHub 서버는 해외라 막힌 곳이 있음)."""
+    """환경변수 JIPSA_SKIP="강남맛집" 로 뺄 사이트 지정 (GitHub 서버는 해외라 막힌 곳이 있음)."""
     return {s.strip() for s in os.environ.get("JIPSA_SKIP", "").split(",") if s.strip()}
 
 
